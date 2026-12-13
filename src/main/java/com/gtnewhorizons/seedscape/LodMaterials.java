@@ -18,6 +18,8 @@ import com.seibel.distanthorizons.api.objects.data.DhApiTerrainDataPoint;
 
 import rwg2.api.RWGBiomes;
 import rwg2.biomes.realistic.RealisticBiomeBase;
+import rwg2.biomes.realistic.land.RealisticBiomeMountainChain;
+import rwg2.util.NoiseGenerator;
 
 final class LodMaterials {
 
@@ -46,6 +48,13 @@ final class LodMaterials {
         return block;
     }
 
+    private static float stoneMix(RealisticBiomeBase v) {
+        if (v instanceof RealisticBiomeMountainChain || v == RealisticBiomeBase.stoneMountainsCactus) return 0.20f;
+        if (v == RealisticBiomeBase.darkRedwood || v == RealisticBiomeBase.darkRedwoodPlains) return 0.15f;
+        if (v == RealisticBiomeBase.stoneMountains) return 0.08f;
+        return -1;
+    }
+
     final class Palette {
 
         final IDhApiBiomeWrapper biome;
@@ -72,13 +81,35 @@ final class LodMaterials {
             else density = 0;
         }
 
-        int surface(RealisticBiomeBase variant, int h, float slope) {
+        int surface(RealisticBiomeBase variant, int h, float slope, NoiseGenerator noise, int x, int z) {
             if (h < 63) return snowy || slope > 1.5f ? GRAVEL : SAND;
             if (mesa || variant == RealisticBiomeBase.mesa
                 || variant == RealisticBiomeBase.canyon
                 || variant == RealisticBiomeBase.redDesertMountains) return slope > 1.2f ? CLAY : RED_SAND;
             if (slope > 1.5f) return STONE;
-            if (snowy) return SNOW;
+            float mix = stoneMix(variant);
+            boolean mountainSnow = variant == RealisticBiomeBase.woodmountains
+                || variant == RealisticBiomeBase.redwoodSnow
+                || variant == RealisticBiomeBase.snowHills
+                || variant == RealisticBiomeBase.snowRivers
+                || variant == RealisticBiomeBase.snowLakes
+                || variant == RealisticBiomeBase.taigaHills;
+            if (mix >= 0 || mountainSnow
+                || variant == RealisticBiomeBase.woodhills
+                || (variant == RealisticBiomeBase.jungleHills && slope > 1)
+                || (variant == RealisticBiomeBase.redwood && slope > 0.2f)
+                || (variant == RealisticBiomeBase.savannaForest && slope > 0.6f)) {
+                int y = h - 1;
+                float minSlope = mountainSnow ? 0.2f : 0;
+                if (slope > minSlope || (mountainSnow && y > 108)) {
+                    float variation = noise.noise3(x / 8f, z / 8f, y / 8f) * 0.5f;
+                    if (mountainSnow && y > 110 + variation * 4 && slope < 0.3f + (y - 100) / 50f + variation)
+                        return SNOW;
+                    if (slope > minSlope && slope > 1.5f - (y - 60) / 65f + variation) return STONE;
+                }
+                if (mix >= 0 && noise.noise2(x / 12f, z / 12f) > mix) return STONE;
+            }
+            if (snowy) return GRASS;
             if (sandy || h <= 65) return SAND;
             return GRASS;
         }
@@ -113,7 +144,7 @@ final class LodMaterials {
         }
 
         void addGround(List<DhApiTerrainDataPoint> points, int h, int soil) {
-            add(points, h - 1, h, ground[soil], 15);
+            add(points, h - 1, h, ground[snowy && soil == GRASS ? SNOW : soil], 15);
             add(points, 0, h - 1, ground[STONE], 0);
         }
 
