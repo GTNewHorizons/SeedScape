@@ -13,6 +13,8 @@ import com.seibel.distanthorizons.api.objects.data.DhApiTerrainDataPoint;
 import com.seibel.distanthorizons.api.objects.data.IDhApiFullDataSource;
 
 import rwg2.biomes.realistic.RealisticBiomeBase;
+import rwg2.util.NoiseGenerator;
+import rwg2.util.NoiseSelector;
 import rwg2.world.ChunkGeneratorRealistic;
 import rwg2.world.ChunkManagerRealistic;
 
@@ -20,6 +22,7 @@ final class RwgTerrainSampler {
 
     private final long seed;
     private final VegetationGenerator vegetation;
+    private final NoiseGenerator surfaceNoise;
     private final LodMaterials materials;
     private final RwgWorldGenerator generator;
     private final ChunkManagerRealistic manager;
@@ -36,6 +39,7 @@ final class RwgTerrainSampler {
         manager = new ChunkManagerRealistic(seed, continents);
         terrain = new ChunkGeneratorRealistic(manager, seed, continents);
         vegetation = new VegetationGenerator(seed);
+        surfaceNoise = NoiseSelector.createNoiseGenerator(seed);
     }
 
     void fill(int cx, int cz, byte detail, IDhApiFullDataSource data, long submitted, long running) {
@@ -50,7 +54,7 @@ final class RwgTerrainSampler {
             soil = new int[width * width];
             colors = new Palette[width * width];
         }
-        vegetation.reset(width * width);
+        vegetation.reset(width, blocks);
         for (int dx = 0; dx < blocks; dx += 16) {
             for (int dz = 0; dz < blocks; dz += 16) {
                 if (Thread.currentThread()
@@ -64,23 +68,20 @@ final class RwgTerrainSampler {
                         RealisticBiomeBase variant = biomes[index(z, x)];
                         Palette p = palette(variant);
                         colors[i] = p;
-                        elevation[i] = top(heights[index(x, z)]);
-                        soil[i] = p.surface(variant, elevation[i], slope(heights, x, z, stride));
-                        if (p.density > 0 && (soil[i] == LodMaterials.GRASS || soil[i] == LodMaterials.SNOW)) {
-                            vegetation.plant(
-                                i,
-                                origin(cx, dx + x),
-                                origin(cz, dz + z),
-                                width,
-                                stride,
-                                variant,
-                                elevation[i],
-                                p);
+                        float height = heights[index(x, z)];
+                        if ((x | z) % 4 == 0) vegetation.sample(dx + x, dz + z, height);
+                        elevation[i] = top(height);
+                        int worldX = origin(cx, dx + x), worldZ = origin(cz, dz + z);
+                        soil[i] = p
+                            .surface(variant, elevation[i], slope(heights, x, z, stride), surfaceNoise, worldX, worldZ);
+                        if (p.density > 0 && soil[i] == LodMaterials.GRASS) {
+                            vegetation.consider(i, worldX, worldZ, stride, variant, elevation[i], p);
                         }
                     }
                 }
             }
         }
+        vegetation.plant(width, stride);
         int[] owner = vegetation.owner;
         int[] treeSize = vegetation.treeSize;
         for (int i = 0; i < owner.length; i++) {
